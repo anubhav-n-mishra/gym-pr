@@ -329,6 +329,14 @@ private fun LazyListScope.manageItems(state: GymsUiState, viewModel: GymsViewMod
                     Text("waiting", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            // Owners train at their own gym too.
+            GymprButton(
+                text = if (state.busyGymId == gym.id) "Please wait..." else "Check in here",
+                onClick = { viewModel.checkIn(gym.id) },
+                enabled = state.busyGymId != gym.id,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 

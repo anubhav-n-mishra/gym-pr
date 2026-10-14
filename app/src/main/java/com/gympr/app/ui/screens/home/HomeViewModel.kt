@@ -133,12 +133,9 @@ class HomeViewModel(
     /** Check in at my gym from the home screen. */
     fun checkIn() {
         val gymId = _uiState.value.gymId
-        if (_uiState.value.role == "OWNER") {
-            _uiState.update { it.copy(message = "Check-in is for members — you run your gym from the Gyms tab") }
-            return
-        }
         if (gymId == null) {
-            _uiState.update { it.copy(message = "Join a gym first — open the Gyms tab to find one") }
+            val text = if (_uiState.value.role == "OWNER") "Add a gym first, then you can check in there" else "Join a gym first — open the Gyms tab to find one"
+            _uiState.update { it.copy(message = text) }
             return
         }
         viewModelScope.launch {

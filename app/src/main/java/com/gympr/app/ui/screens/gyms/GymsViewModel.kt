@@ -177,7 +177,11 @@ class GymsViewModel(
                 .onSuccess { record ->
                     val text = if (record.alreadyCheckedIn) "You're already checked in today" else "Checked in — nice work!"
                     _uiState.update { it.copy(message = text) }
-                    loadMember()
+                    if (_uiState.value.isOwner) {
+                        _uiState.value.selectedGymId?.let { loadOwnerData(it) }
+                    } else {
+                        loadMember()
+                    }
                 }
                 .onFailure { error ->
                     _uiState.update { it.copy(message = error.friendlyMessage("Couldn't check in")) }
