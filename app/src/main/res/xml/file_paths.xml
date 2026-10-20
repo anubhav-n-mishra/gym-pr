@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lets the camera app write proof videos into this app's private cache/videos folder. -->
+<paths>
+    <cache-path name="videos" path="videos/" />
+</paths>
