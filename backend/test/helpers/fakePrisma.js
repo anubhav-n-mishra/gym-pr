@@ -146,6 +146,7 @@ function createFake() {
   }
 
   const names = [
+    "authSession",
     "user",
     "gym",
     "membership",

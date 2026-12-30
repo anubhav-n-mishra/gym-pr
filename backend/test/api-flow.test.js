@@ -21,7 +21,10 @@ test.before(async () => {
 });
 test.after(() => server.close());
 
-const tokenFor = (id, role) => jwt.sign({ id, role, email: `${id}@x` }, 'test-secret');
+const tokenFor = (id, role) => {
+  db.authSession.push({ id, userId: id, user: { id, role }, expiresAt: new Date(Date.now() + 60000) });
+  return jwt.sign({ sid: id, sub: id }, process.env.JWT_SECRET, { issuer: 'gympr', audience: 'gympr-app', expiresIn: '1m' });
+};
 const call = (method, p, token, body) => new Promise((resolve, reject) => {
   const req = http.request({ port, path: p, method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) } }, (res) => {
     let d = ''; res.on('data', (c) => (d += c));

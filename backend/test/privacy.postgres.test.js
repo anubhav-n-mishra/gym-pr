@@ -5,8 +5,9 @@ const { randomUUID, randomBytes } = require('node:crypto');
 
 test('HTTP access boundaries with PostgreSQL', async t => {
   const url = new URL(process.env.DATABASE_URL);
-  assert.ok(['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname.endsWith('_test'));
+  assert.ok(['localhost', '127.0.0.1'].includes(url.hostname) && (url.pathname.endsWith('_test') || (url.pathname === '/gympr_ci' && process.env.NODE_ENV === 'test')));
   process.env.JWT_SECRET = randomBytes(32).toString('hex');
+  process.env.AUTH_ATTEMPTS = '16';
   const db = require('../src/lib/prisma');
   const server = require('../src/app').listen(0, '127.0.0.1');
   const users = [], gyms = [];
@@ -30,19 +31,42 @@ test('HTTP access boundaries with PostgreSQL', async t => {
       body: JSON.stringify(body),
     });
     assert.ok([expected].flat().includes(response.status), method + ' ' + path + ' returned ' + response.status);
-    return response.json();
+    return response.status === 204 ? null : response.json();
   }
   async function register(role) {
+    const password = randomUUID();
     const result = await call('/auth/register', null, 201, 'POST', {
       name: randomUUID(), email: randomUUID() + '@example.test', role,
-      password: randomUUID(), ...(role === 'OWNER' ? { gymName: randomUUID() } : {}),
+      password, ...(role === 'OWNER' ? { gymName: randomUUID() } : {}),
     });
     users.push(result.user.id);
     if (result.gym) gyms.push(result.gym.id);
-    return result;
+    return { ...result, password };
   }
   const owner = await register('OWNER'), other = await register('OWNER');
   const member = await register('MEMBER'), stranger = await register('MEMBER');
+  await call('/auth/register', null, 400, 'POST', { name: 'Short', email: 'name@example.test', password: 'short', role: 'MEMBER' });
+  const login = { email: member.user.email.toUpperCase(), password: member.password };
+  await call('/auth/login', null, 401, 'POST', { ...login, password: 'wrong' });
+  const session = await call('/auth/login', null, 200, 'POST', login);
+  const rotate = refreshToken => call('/auth/refresh', null, [200, 401], 'POST', { refreshToken });
+  const pair = await Promise.all([rotate(session.refreshToken), rotate(session.refreshToken)]);
+  assert.equal(pair.filter(r => r.token).length, 1);
+  const fresh = pair.find(r => r.token);
+  await call('/auth/me', fresh, 200);
+  await call('/auth/logout', fresh, 204, 'POST');
+  await call('/auth/me', session, 401);
+  await call('/auth/refresh', null, 401, 'POST', { refreshToken: fresh.refreshToken });
+  const expired = await call('/auth/login', null, 200, 'POST', login);
+  const sid = require('jsonwebtoken').decode(expired.token).sid;
+  await db.authSession.update({ where: { id: sid }, data: { expiresAt: new Date(0) } });
+  await call('/auth/me', expired, 401);
+  await call('/auth/refresh', null, 401, 'POST', { refreshToken: expired.refreshToken });
+  await call('/auth/logout-all', other, 204, 'POST');
+  await call('/auth/me', other, 401);
+  other.token = (await call('/auth/login', null, 200, 'POST', { email: other.user.email, password: other.password })).token;
+  for (let i = 0; i < 3; i++) await call('/auth/login', null, 400, 'POST', {});
+  await call('/auth/login', null, 429, 'POST', {});
   const gymId = owner.gym.id, memberId = member.user.id;
   const join = await call('/join-requests', member, 201, 'POST', { gymId });
   await call('/join-requests/' + join.id + '/approve', other, 403, 'PATCH');
