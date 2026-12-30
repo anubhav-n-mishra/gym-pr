@@ -34,16 +34,18 @@ import java.io.File
  * That keeps ViewModels testable: hand them a repository built on a fake
  * ApiService and no real network is involved.
  *
- * Every authenticated call takes the raw token and adds the "Bearer " prefix
+ * Every authenticated call resolves the screen session handle
  * here, so no screen or ViewModel has to remember that detail.
  */
 class GymprRepository(private val api: ApiService) {
 
-    private fun bearer(token: String) = "Bearer $token"
+    private suspend fun bearer(token: String) = TokenStore.bearer(token, api)
+
+    suspend fun logout(handle: String) = TokenStore.logout(handle, api)
 
     // ---- Auth ----
     suspend fun login(email: String, password: String): Result<AuthResponse> = runCatching {
-        api.login(LoginRequest(email, password))
+        TokenStore.start(api.login(LoginRequest(email, password)))
     }
 
     suspend fun register(
@@ -54,7 +56,7 @@ class GymprRepository(private val api: ApiService) {
         gymName: String? = null,
         gymAddress: String? = null
     ): Result<AuthResponse> = runCatching {
-        api.register(RegisterRequest(name, email, password, role, gymName, gymAddress))
+        TokenStore.start(api.register(RegisterRequest(name, email, password, role, gymName, gymAddress)))
     }
 
     suspend fun getMe(token: String): Result<UserDto> = runCatching { api.me(bearer(token)) }

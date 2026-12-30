@@ -40,8 +40,8 @@ class RegisterViewModel(private val repository: GymprRepository) : ViewModel() {
             _uiState.update { it.copy(errorMessage = "Fill in every field") }
             return
         }
-        if (state.password.length < 6) {
-            _uiState.update { it.copy(errorMessage = "Password must be at least 6 characters") }
+        if (state.password.trim().length < 12 || state.password.toByteArray().size > 72) {
+            _uiState.update { it.copy(errorMessage = "Password must be at least 12 characters and at most 72 bytes") }
             return
         }
 

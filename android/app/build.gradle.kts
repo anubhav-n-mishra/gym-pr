@@ -1,19 +1,32 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
 
+val endpoint = providers.gradleProperty("GYMPR_API_URL")
+    .orElse(providers.environmentVariable("GYMPR_API_URL")).orElse("").get()
+if (endpoint.isNotEmpty()) {
+    val uri = URI(endpoint)
+    require(uri.scheme == "https" && uri.host != null && uri.rawAuthority == uri.host &&
+        uri.rawPath == "/" && uri.rawQuery == null && uri.rawFragment == null) {
+        "GYMPR_API_URL must be an HTTPS origin ending in /"
+    }
+}
+
 android {
     namespace = "com.gympr.app"
     compileSdk {
-        version = release(37)
+        version = release(36)
     }
 
     defaultConfig {
+        buildConfigField("String", "API_URL", "\"$endpoint\"")
         applicationId = "com.gympr.app"
         minSdk = 26
-        targetSdk = 37
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 
@@ -33,6 +46,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -62,7 +76,7 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-kotlinx-serialization:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.1")
-    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // QR check-in: Google's ready-made scanner screen (no camera permission or CameraX needed)
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
