@@ -29,7 +29,7 @@ test('HTTP access boundaries with PostgreSQL', async t => {
         ...(account ? { Authorization: 'Bearer ' + account.token } : {}) },
       body: JSON.stringify(body),
     });
-    assert.equal(response.status, expected, method + ' ' + path);
+    assert.ok([expected].flat().includes(response.status), method + ' ' + path + ' returned ' + response.status);
     return response.json();
   }
   async function register(role) {
@@ -80,10 +80,36 @@ test('HTTP access boundaries with PostgreSQL', async t => {
   await call('/progress/me', member, 200);
   await db.membership.update({ where: { id: roster[0].id }, data: { status: 'inactive' } });
   await call(scoped, member, 403);
-  await call('/bookings', member, 503, 'POST', { gymId });
-  const booking = await db.booking.create({ data: { memberId, gymId, sessionType: 'Test', dateTime: new Date() } });
+  const time = Math.ceil(Date.now() / 3600000) * 3600000 + 86400000;
+  const slot = { gymId, sessionType: 'Training', dateTime: new Date(time).toISOString() };
+  const capacity = '/bookings/capacity/' + gymId;
+  await call('/bookings', member, 503, 'POST', slot);
+  await call(capacity, other, 404, 'PUT', { capacity: 1 });
+  await call(capacity, member, 403, 'PUT', { capacity: 1 });
+  await call(capacity, owner, 200, 'PUT', { capacity: 1 });
+  await call('/bookings', member, 403, 'POST', slot);
+  await call('/bookings', stranger, 403, 'POST', slot);
+  const where = { id: roster[0].id };
+  await db.membership.update({ where, data: { status: 'active', endDate: new Date(time + 60000) } });
+  await call('/bookings', member, 403, 'POST', slot);
+  await db.membership.update({ where, data: { endDate: new Date(time + 3600000) } });
+  await db.membership.create({ data: { gymId, memberId: stranger.user.id, planType: 'Training', feeAmount: 0 } });
+  const contenders = [member, stranger];
+  const results = await Promise.all(contenders.map(account => call('/bookings', account, [201, 409], 'POST', slot)));
+  const index = results.findIndex(result => result.id);
+  assert.ok(index >= 0);
+  const winner = contenders[index], loser = contenders[1 - index];
+  assert.ok(results[1 - index].error);
+  const booking = results[index];
+  const duplicate = await call('/bookings', winner, 200, 'POST', { ...slot, sessionType: 'Other' });
+  assert.equal(duplicate.id, booking.id);
+  assert.equal(await db.booking.count({ where: { gymId } }), 1);
   const cancel = '/bookings/' + booking.id + '/cancel';
-  for (const account of [owner, stranger]) await call(cancel, account, 404, 'PATCH');
-  assert.equal((await call('/bookings/me', member, 200))[0].status, 'confirmed');
-  assert.equal((await call(cancel, member, 200, 'PATCH')).status, 'cancelled');
+  for (const account of [owner, loser]) await call(cancel, account, 404, 'PATCH');
+  assert.equal((await call('/bookings/me', winner, 200))[0].status, 'confirmed');
+  for (let i = 0; i < 2; i++) assert.equal((await call(cancel, winner, 200, 'PATCH')).status, 'cancelled');
+  await call('/bookings', loser, 201, 'POST', slot);
+  await call(capacity, owner, 200, 'PUT', { capacity: 0 });
+  await call('/bookings', winner, 503, 'POST', slot);
+  assert.equal(await db.booking.count({ where: { gymId, status: 'confirmed' } }), 1);
 });
