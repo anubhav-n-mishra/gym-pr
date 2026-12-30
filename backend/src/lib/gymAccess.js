@@ -15,7 +15,8 @@ async function getActiveMembership(memberId, gymId) {
     where: { gymId_memberId: { gymId, memberId } },
   });
   if (!m || m.status !== 'active') return null;
-  if (m.endDate && m.endDate < new Date()) return null;
+  const now = new Date();
+  if (m.startDate > now || (m.endDate && m.endDate <= now)) return null;
   return m;
 }
 

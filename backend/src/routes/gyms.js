@@ -4,40 +4,17 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 
-// Adds member counts and a "top PR" highlight to each gym row.
-// Done in two batched queries (not one per gym) so listing stays cheap.
+// Public gym listings expose counts only. Individual results belong on
+// the authenticated leaderboard, including when a gym has just one member.
 async function decorate(gyms) {
-  if (gyms.length === 0) return [];
-  const ids = gyms.map((g) => g.id);
-
-  const [counts, records] = await Promise.all([
-    prisma.membership.groupBy({
-      by: ['gymId'],
-      where: { gymId: { in: ids }, status: 'active' },
-      _count: { _all: true },
-    }),
-    prisma.prRecord.findMany({
-      where: { gymId: { in: ids } },
-      include: { exercise: { select: { name: true, unit: true } } },
-      orderBy: { value: 'desc' },
-    }),
-  ]);
-
-  const countBy = new Map(counts.map((c) => [c.gymId, c._count._all]));
-
-  // Highlight a weight lift when there is one (kg values are comparable),
-  // otherwise the biggest number of any kind.
-  const topBy = new Map();
-  for (const r of records) {
-    const cur = topBy.get(r.gymId);
-    const better =
-      !cur ||
-      (r.exercise.unit === 'WEIGHT_KG' && cur.unit !== 'WEIGHT_KG') ||
-      (r.exercise.unit === cur.unit && r.value > cur.value);
-    if (better) topBy.set(r.gymId, { exerciseName: r.exercise.name, unit: r.exercise.unit, value: r.value });
-  }
-
-  return gyms.map((g) => ({ ...g, memberCount: countBy.get(g.id) || 0, topPr: topBy.get(g.id) || null }));
+  if (!gyms.length) return [];
+  const counts = await prisma.membership.groupBy({
+    by: ['gymId'],
+    where: { gymId: { in: gyms.map(g => g.id) }, status: 'active' },
+    _count: { _all: true },
+  });
+  const countBy = new Map(counts.map(c => [c.gymId, c._count._all]));
+  return gyms.map(g => ({ ...g, memberCount: countBy.get(g.id) || 0, topPr: null }));
 }
 
 // POST /gyms — owner creates an additional gym under their account

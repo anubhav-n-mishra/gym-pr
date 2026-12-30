@@ -1,0 +1,89 @@
+// Run explicitly with a freshly provisioned, local, disposable database.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID, randomBytes } = require('node:crypto');
+
+test('HTTP access boundaries with PostgreSQL', async t => {
+  const url = new URL(process.env.DATABASE_URL);
+  assert.ok(['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname.endsWith('_test'));
+  process.env.JWT_SECRET = randomBytes(32).toString('hex');
+  const db = require('../src/lib/prisma');
+  const server = require('../src/app').listen(0, '127.0.0.1');
+  const users = [], gyms = [];
+  let exercise;
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    const where = { gymId: { in: gyms } };
+    for (const table of ['booking', 'prRecord', 'membership', 'joinRequest']) {
+      await db[table].deleteMany({ where });
+    }
+    if (exercise) await db.exercise.delete({ where: { id: exercise.id } });
+    await db.gym.deleteMany({ where: { id: { in: gyms } } });
+    await db.user.deleteMany({ where: { id: { in: users } } });
+    await db.$disconnect();
+  });
+  await new Promise(resolve => server.once('listening', resolve));
+  async function call(path, account, expected, method = 'GET', body) {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + path, {
+      method, headers: { 'Content-Type': 'application/json',
+        ...(account ? { Authorization: 'Bearer ' + account.token } : {}) },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, expected, method + ' ' + path);
+    return response.json();
+  }
+  async function register(role) {
+    const result = await call('/auth/register', null, 201, 'POST', {
+      name: randomUUID(), email: randomUUID() + '@example.test', role,
+      password: randomUUID(), ...(role === 'OWNER' ? { gymName: randomUUID() } : {}),
+    });
+    users.push(result.user.id);
+    if (result.gym) gyms.push(result.gym.id);
+    return result;
+  }
+  const owner = await register('OWNER'), other = await register('OWNER');
+  const member = await register('MEMBER'), stranger = await register('MEMBER');
+  const gymId = owner.gym.id, memberId = member.user.id;
+  const join = await call('/join-requests', member, 201, 'POST', { gymId });
+  await call('/join-requests/' + join.id + '/approve', other, 403, 'PATCH');
+  const pending = await call('/join-requests/gym/' + gymId, owner, 200);
+  assert.deepEqual(Object.keys(pending[0].member).sort(), ['id', 'name']);
+  await call('/join-requests/' + join.id + '/approve', owner, 200, 'PATCH');
+  await call('/members/gym/' + gymId, other, 403);
+  const roster = await call('/members/gym/' + gymId, owner, 200);
+  assert.deepEqual(Object.keys(roster[0].member).sort(), ['id', 'name']);
+
+  exercise = await db.exercise.create({ data: { name: randomUUID(), unit: 'REPS' } });
+  const videoUrl = randomUUID();
+  await db.prRecord.createMany({ data: [10, 20].map(value =>
+    ({ memberId, gymId, exerciseId: exercise.id, value, videoUrl })) });
+  assert.equal((await call('/gyms/' + gymId, null, 200)).topPr, null);
+  const history = '/pr-records/member/' + memberId;
+  for (const account of [owner, other, stranger]) await call(history, account, 403);
+  const records = await call(history, member, 200);
+  assert.equal(records.length, 2);
+  assert.ok(!JSON.stringify(records).includes(videoUrl));
+  const global = '/pr-records/leaderboard?exerciseId=' + exercise.id;
+  const scoped = global + '&gymId=' + gymId;
+  await call(global, null, 401);
+  await call(global + '&limit=51', member, 400);
+  await call(global + '&gymId[]=bad', member, 400);
+  for (const account of [other, stranger]) await call(scoped, account, 403);
+  for (const board of [await call(global, stranger, 200), await call(scoped, owner, 200)]) {
+    assert.equal(board.length, 1);
+    assert.equal(board[0].value, 20);
+    for (const field of [videoUrl, memberId, member.user.name, gymId]) {
+      assert.ok(!JSON.stringify(board).includes(field));
+    }
+  }
+  assert.equal((await call(scoped, member, 200))[0].memberId, memberId);
+  await call('/progress/me', member, 200);
+  await db.membership.update({ where: { id: roster[0].id }, data: { status: 'inactive' } });
+  await call(scoped, member, 403);
+  await call('/bookings', member, 503, 'POST', { gymId });
+  const booking = await db.booking.create({ data: { memberId, gymId, sessionType: 'Test', dateTime: new Date() } });
+  const cancel = '/bookings/' + booking.id + '/cancel';
+  for (const account of [owner, stranger]) await call(cancel, account, 404, 'PATCH');
+  assert.equal((await call('/bookings/me', member, 200))[0].status, 'confirmed');
+  assert.equal((await call(cancel, member, 200, 'PATCH')).status, 'cancelled');
+});

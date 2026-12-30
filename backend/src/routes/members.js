@@ -25,7 +25,7 @@ router.get('/gym/:gymId', requireAuth, requireRole('OWNER'), async (req, res) =>
   if (!gym) return res.status(403).json({ error: 'Not your gym' });
   const memberships = await prisma.membership.findMany({
     where: { gymId: gym.id },
-    include: { member: { select: { id: true, name: true, email: true, profilePhotoUrl: true } } },
+    include: { member: { select: { id: true, name: true } } },
   });
   res.json(memberships);
 });

@@ -6,11 +6,8 @@ const router = express.Router();
 
 // POST /bookings
 router.post('/', requireAuth, async (req, res) => {
-  const { gymId, sessionType, dateTime } = req.body;
-  const booking = await prisma.booking.create({
-    data: { gymId, memberId: req.user.id, sessionType, dateTime },
-  });
-  res.status(201).json(booking);
+  // No trustworthy slot capacity exists in the current schema.
+  res.status(503).json({ error: 'New bookings are temporarily unavailable' });
 });
 
 // GET /bookings/me
@@ -25,10 +22,15 @@ router.get('/me', requireAuth, async (req, res) => {
 
 // PATCH /bookings/:id/cancel
 router.patch('/:id/cancel', requireAuth, async (req, res) => {
+  // Scope the mutation itself so a foreign id behaves like a missing one.
   const booking = await prisma.booking.update({
-    where: { id: req.params.id },
+    where: { id: req.params.id, memberId: req.user.id },
     data: { status: 'cancelled' },
+  }).catch(error => {
+    if (error.code === 'P2025') return null;
+    throw error;
   });
+  if (!booking) return res.status(404).json({ error: 'Booking not found' });
   res.json(booking);
 });
 
