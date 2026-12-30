@@ -84,8 +84,8 @@ npm run dev
 Demo accounts (all `@gympr.app`): `demo@` / `demo1234` (member), `owner@` / `owner1234` (owner of Iron
 District), `maya@` / `owner1234` (owner of two more gyms), `newbie@` / `demo1234` (pending request).
 
-Set `DEMO_PAYMENTS=true` in `.env` to make fee payments succeed instantly (no gateway). Leave it unset
-in production — payments then stay `pending` until a real gateway confirms them.
+The server rejects DEMO_PAYMENTS=true. Payment routes are not ready for production.
+See [access, sessions, bookings and transport](ACCESS.md) before running this version.
 
 ### New / changed endpoints
 

@@ -3,87 +3,81 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const prisma = require('../lib/prisma');
 const { requireAuth } = require('../middleware/auth');
-
+const { z } = require('zod');
+const { randomBytes, createHash } = require('node:crypto');
+const text = (max = 120) => z.string().trim().min(1).max(max);
+function validate(schema) {
+  return (req, res, next) => {
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Check your details and password requirements' });
+    req.body = parsed.data;
+    next();
+  };
+}
 const router = express.Router();
-
-// POST /auth/register
-// Creates a user with role OWNER, STAFF, or MEMBER.
-// Owners can optionally create their gym in the same call.
-router.post('/register', async (req, res) => {
-  const { name, email, password, role, phone, gymName, gymAddress } = req.body;
-
-  if (!name || !email || !password || !role) {
-    return res.status(400).json({ error: 'name, email, password, and role are required' });
-  }
-  if (!['OWNER', 'MEMBER'].includes(role)) {
-    return res.status(400).json({ error: 'role must be OWNER or MEMBER' });
-  }
-  if (String(password).length < 6) {
-    return res.status(400).json({ error: 'password must be at least 6 characters' });
-  }
-
-  const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing) {
-    return res.status(409).json({ error: 'Email already registered' });
-  }
-
-  const passwordHash = await bcrypt.hash(password, 10);
-
-  const user = await prisma.user.create({
-    data: { name, email, phone, passwordHash, role },
+const email = z.string().trim().toLowerCase().email().max(254);
+const password = z.string().min(12).refine(v => v.trim().length >= 12).refine(v => Buffer.byteLength(v) <= 72, 'Password exceeds 72 bytes');
+const userSelect = { id: true, name: true, email: true, role: true };
+const digest = token => createHash('sha256').update(token).digest('hex');
+function credentials(session, user, refreshToken) {
+  const token = jwt.sign({ sid: session.id }, process.env.JWT_SECRET, {
+    algorithm: 'HS256', subject: user.id, issuer: 'gympr', audience: 'gympr-app', expiresIn: '30m',
   });
+  return { token, user, refreshToken, expiresAt: new Date(jwt.decode(token).exp * 1000) };
+}
 
-  let gym = null;
-  if (role === 'OWNER' && gymName) {
-    gym = await prisma.gym.create({
-      data: { name: gymName, address: gymAddress, ownerId: user.id },
+async function issueSession(db, user) {
+  const refreshToken = randomBytes(32).toString('hex');
+  const session = await db.authSession.create({ data: {
+    userId: user.id, refreshHash: digest(refreshToken), expiresAt: new Date(Date.now() + 7 * 86400000),
+  } });
+  return credentials(session, user, refreshToken);
+}
+
+router.post('/refresh', validate(z.object({ refreshToken: z.string().regex(/^[a-f0-9]{64}$/) }).strict()), async (req, res) => {
+  const refreshHash = digest(req.body.refreshToken);
+  const nextToken = randomBytes(32).toString('hex');
+  const result = await prisma.$transaction(async tx => {
+    const session = await tx.authSession.findUnique({
+      where: { refreshHash }, include: { user: { select: userSelect } },
     });
-  }
-
-  const token = jwt.sign(
-    { id: user.id, role: user.role, email: user.email },
-    process.env.JWT_SECRET,
-    { expiresIn: '30d' }
-  );
-
-  res.status(201).json({ token, user: { id: user.id, name, email, role }, gym });
-});
-
-// POST /auth/login
-router.post('/login', async (req, res) => {
-  const { email, password } = req.body;
-  if (!email || !password) {
-    return res.status(400).json({ error: 'email and password are required' });
-  }
-
-  const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) {
-    return res.status(401).json({ error: 'Invalid email or password' });
-  }
-
-  const valid = await bcrypt.compare(password, user.passwordHash);
-  if (!valid) {
-    return res.status(401).json({ error: 'Invalid email or password' });
-  }
-
-  const token = jwt.sign(
-    { id: user.id, role: user.role, email: user.email },
-    process.env.JWT_SECRET,
-    { expiresIn: '30d' }
-  );
-
-  res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
-});
-
-// GET /auth/me — who the current token belongs to (lets the app restore the
-// user's name/role after a restart, and notice an expired token)
-router.get('/me', requireAuth, async (req, res) => {
-  const user = await prisma.user.findUnique({
-    where: { id: req.user.id },
-    select: { id: true, name: true, email: true, role: true },
+    if (!session) return null;
+    const changed = await tx.authSession.updateMany({
+      where: { id: session.id, refreshHash, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { refreshHash: digest(nextToken) },
+    });
+    return changed.count ? credentials(session, session.user, nextToken) : null;
   });
-  if (!user) return res.status(401).json({ error: 'Account no longer exists' });
-  res.json(user);
+  if (!result) return res.status(401).json({ error: 'Sign in again' });
+  res.json(result);
 });
 
+router.post('/register', validate(z.object({ name: text(), email, password, role: z.enum(['OWNER', 'MEMBER']), phone: text(30).nullish(), gymName: text().nullish(), gymAddress: text(300).nullish() }).strict()), async (req, res) => {
+  const { name, email, password, role, phone, gymName, gymAddress } = req.body;
+  const passwordHash = await bcrypt.hash(password, 12);
+  const result = await prisma.$transaction(async tx => {
+    const user = await tx.user.create({ data: { name, email, passwordHash, role, phone }, select: userSelect });
+    const gym = role === 'OWNER' && gymName ? await tx.gym.create({ data: { ownerId: user.id, name: gymName, address: gymAddress } }) : null;
+    return { ...await issueSession(tx, user), gym };
+  });
+  res.status(201).json(result);
+});
+// Precomputed bcrypt hash to avoid a cheap account-existence timing oracle.
+const dummyHash = bcrypt.hashSync('not-a-real-account-password', 12);
+router.post('/login', validate(z.object({ email, password: z.string().min(1).max(72).refine(v => Buffer.byteLength(v) <= 72) }).strict()), async (req, res) => {
+  const user = await prisma.user.findUnique({ where: { email: req.body.email } });
+  const valid = await bcrypt.compare(req.body.password, user?.passwordHash || dummyHash);
+  if (!user || !valid) return res.status(401).json({ error: 'Invalid email or password' });
+  const { id, name, email, role } = user;
+  res.json(await issueSession(prisma, { id, name, email, role }));
+});
+router.get('/me', requireAuth, async (req, res) => res.json(await prisma.user.findUnique({ where: { id: req.user.id }, select: userSelect })));
+router.post('/logout', requireAuth, async (req, res) => {
+  await prisma.authSession.updateMany({ where: { id: req.sessionId, userId: req.user.id }, data: { revokedAt: new Date() } });
+  res.status(204).end();
+});
+router.post('/logout-all', requireAuth, async (req, res) => {
+  await prisma.authSession.updateMany({ where: { userId: req.user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+  res.status(204).end();
+});
 module.exports = router;

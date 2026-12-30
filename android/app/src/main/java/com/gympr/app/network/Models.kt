@@ -22,8 +22,13 @@ data class RegisterRequest(
 @Serializable
 data class AuthResponse(
     val token: String,
-    val user: UserDto
+    val user: UserDto,
+    val refreshToken: String,
+    val expiresAt: String
 )
+
+@Serializable
+data class RefreshRequest(val refreshToken: String)
 
 @Serializable
 data class UserDto(

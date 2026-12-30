@@ -32,7 +32,11 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize().imePadding(),
                     color = Background
                 ) {
-                    GymprNavGraph()
+                    if (BuildConfig.API_URL.isBlank()) {
+                        androidx.compose.material3.Text("Service unavailable. This build has no server configured.")
+                    } else {
+                        GymprNavGraph()
+                    }
                 }
             }
         }

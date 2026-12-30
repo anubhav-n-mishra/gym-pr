@@ -20,6 +20,12 @@ interface ApiService {
     @POST("auth/register")
     suspend fun register(@Body body: RegisterRequest): AuthResponse
 
+    @POST("auth/refresh")
+    suspend fun refresh(@Body body: RefreshRequest): AuthResponse
+
+    @POST("auth/logout")
+    suspend fun logout(@Header("Authorization") authHeader: String): Unit
+
     @GET("auth/me")
     suspend fun me(@Header("Authorization") authHeader: String): UserDto
 

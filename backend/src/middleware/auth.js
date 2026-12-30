@@ -1,30 +1,20 @@
 const jwt = require('jsonwebtoken');
-
-function requireAuth(req, res, next) {
+const prisma = require('../lib/prisma');
+async function requireAuth(req, res, next) {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Missing or malformed Authorization header' });
-  }
-
-  const token = header.slice('Bearer '.length);
-
+  if (!header || !/^Bearer [^ ]{1,4096}$/.test(header)) return res.status(401).json({ error: 'Sign in required' });
+  let payload;
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = payload; // { id, role, email }
-    next();
-  } catch (err) {
-    return res.status(401).json({ error: 'Invalid or expired token' });
-  }
+    payload = jwt.verify(header.slice(7), process.env.JWT_SECRET, { algorithms: ['HS256'], issuer: 'gympr', audience: 'gympr-app' });
+    if (typeof payload.sid !== 'string' || typeof payload.sub !== 'string') throw new Error();
+  } catch { return res.status(401).json({ error: 'Session expired. Sign in again.' }); }
+  const session = await prisma.authSession.findUnique({ where: { id: payload.sid }, include: { user: { select: { id: true, role: true } } } });
+  if (!session || session.userId !== payload.sub || session.revokedAt || session.expiresAt <= new Date()) return res.status(401).json({ error: 'Session expired. Sign in again.' });
+  req.user = { id: session.user.id, role: session.user.role };
+  req.sessionId = session.id;
+  next();
 }
-
-// Usage: requireRole('OWNER', 'STAFF')
 function requireRole(...roles) {
-  return (req, res, next) => {
-    if (!req.user || !roles.includes(req.user.role)) {
-      return res.status(403).json({ error: 'Insufficient permissions' });
-    }
-    next();
-  };
+  return (req, res, next) => roles.includes(req.user?.role) ? next() : res.status(403).json({ error: 'Insufficient permissions' });
 }
-
 module.exports = { requireAuth, requireRole };

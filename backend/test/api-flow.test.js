@@ -21,7 +21,10 @@ test.before(async () => {
 });
 test.after(() => server.close());
 
-const tokenFor = (id, role) => jwt.sign({ id, role, email: `${id}@x` }, 'test-secret');
+const tokenFor = (id, role) => {
+  db.authSession.push({ id, userId: id, user: { id, role }, expiresAt: new Date(Date.now() + 60000) });
+  return jwt.sign({ sid: id, sub: id }, process.env.JWT_SECRET, { issuer: 'gympr', audience: 'gympr-app', expiresIn: '1m' });
+};
 const call = (method, p, token, body) => new Promise((resolve, reject) => {
   const req = http.request({ port, path: p, method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) } }, (res) => {
     let d = ''; res.on('data', (c) => (d += c));
@@ -91,7 +94,7 @@ test('join request -> approval -> check-in -> PR -> fee payment -> progress', as
   assert.strictEqual(pr2.json.previousBest, 20);
 
   // leaderboard shows the best only
-  const board = await call('GET', '/pr-records/leaderboard?exerciseId=e1&gymId=g1');
+  const board = await call('GET', '/pr-records/leaderboard?exerciseId=e1&gymId=g1', m1);
   assert.strictEqual(board.json.length, 1);
   assert.strictEqual(board.json[0].value, 25);
 
@@ -126,11 +129,11 @@ test('join request -> approval -> check-in -> PR -> fee payment -> progress', as
   const unlocked = progress.json.achievements.filter((a) => a.unlocked).map((a) => a.id).sort();
   assert.deepStrictEqual(unlocked, ['beat_yourself', 'first_pr', 'pullups_15']);
 
-  // 8. Gym search shows member count and the gym's top PR
+  // 8. Gym search shows member count without individual PRs
   const search = await call('GET', '/gyms?search=iron');
   assert.strictEqual(search.json.length, 1);
   assert.strictEqual(search.json[0].memberCount, 1);
-  assert.strictEqual(search.json[0].topPr.value, 25);
+  assert.strictEqual(search.json[0].topPr, null);
   assert.strictEqual((await call('GET', '/gyms?search=nothing-here')).json.length, 0);
 
   // 8b. Anyone can record a PR on their own (no gym); it only counts on the all-gyms board
@@ -138,8 +141,8 @@ test('join request -> approval -> check-in -> PR -> fee payment -> progress', as
   assert.strictEqual(solo.status, 201);
   assert.strictEqual(solo.json.gymId, null);
   assert.strictEqual((await call('POST', '/pr-records', m2, { exerciseId: 'e1', gymId: 'g1', value: 6, videoUrl: 'x' })).status, 403); // can't claim a gym you're not in
-  assert.strictEqual((await call('GET', '/pr-records/leaderboard?exerciseId=e1&gymId=g1')).json.length, 1);
-  const everyone = await call('GET', '/pr-records/leaderboard?exerciseId=e1');
+  assert.strictEqual((await call('GET', '/pr-records/leaderboard?exerciseId=e1&gymId=g1', m1)).json.length, 1);
+  const everyone = await call('GET', '/pr-records/leaderboard?exerciseId=e1', m1);
   assert.strictEqual(everyone.json.length, 2);
   assert.strictEqual(everyone.json[1].gym, null);
 
@@ -152,5 +155,5 @@ test('join request -> approval -> check-in -> PR -> fee payment -> progress', as
   // 10. The owner can record a PR for their own gym
   const ownerPr = await call('POST', '/pr-records', owner, { exerciseId: 'e1', gymId: 'g1', value: 30, videoUrl: 'x' });
   assert.strictEqual(ownerPr.status, 201);
-  assert.strictEqual((await call('GET', '/pr-records/leaderboard?exerciseId=e1&gymId=g1')).json[0].member.name, 'Karan');
+  assert.strictEqual((await call('GET', '/pr-records/leaderboard?exerciseId=e1&gymId=g1', m1)).json[0].member.name, 'Athlete 1');
 });

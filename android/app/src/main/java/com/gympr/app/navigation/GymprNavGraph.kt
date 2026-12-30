@@ -43,7 +43,7 @@ import com.gympr.app.ui.screens.register.RegisterViewModel
 import com.gympr.app.ui.screens.settings.SettingsScreen
 import com.gympr.app.ui.screens.train.TrainScreen
 import com.gympr.app.ui.screens.train.TrainViewModel
-import kotlinx.coroutines.flow.firstOrNull
+
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
@@ -53,21 +53,21 @@ fun GymprNavGraph() {
     val repository = remember { GymprRepository(RetrofitClient.api) }
 
     val context = LocalContext.current
-    val tokenStore = remember { TokenStore(context) }
+
     val coroutineScope = rememberCoroutineScope()
 
     var authToken by remember { mutableStateOf<String?>(null) }
     var userName by remember { mutableStateOf("") }
     var userRole by remember { mutableStateOf("MEMBER") }
 
-    // Whether we've finished checking DataStore for a saved token yet. Until
+    // Whether we've finished checking for an in-memory session yet. Until
     // this flips true, we don't know if the user should start at Login or
     // Home -- rendering NavHost before that check completes would briefly
     // flash the Login screen even for an already-logged-in user.
     var startupCheckDone by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        authToken = tokenStore.tokenFlow.firstOrNull()
+        authToken = TokenStore.restore(context)
         startupCheckDone = true
     }
 
@@ -81,23 +81,24 @@ fun GymprNavGraph() {
     fun handleAuthSuccess(token: String, name: String) {
         authToken = token
         userName = name
-        coroutineScope.launch { tokenStore.saveToken(token) }
+
         navController.navigate(Routes.HOME) {
             popUpTo(0) { inclusive = true } // clear Login/Register from back stack entirely
         }
     }
 
     fun handleLogout() {
+        val previous = authToken
         authToken = null
         userName = ""
         userRole = "MEMBER"
-        coroutineScope.launch { tokenStore.clearToken() }
+        previous?.let { coroutineScope.launch { repository.logout(it) } }
         navController.navigate(Routes.LOGIN) {
             popUpTo(0) { inclusive = true }
         }
     }
 
-    // Whenever we hold a token (fresh login, or restored after an app restart),
+    // Whenever we hold a token (fresh login, or restored after activity recreation),
     // ask the server who it belongs to. This restores the name/role that aren't
     // stored on the phone, and logs out cleanly if the token has expired.
     LaunchedEffect(authToken) {
