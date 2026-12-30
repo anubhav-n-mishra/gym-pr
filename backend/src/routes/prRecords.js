@@ -51,45 +51,46 @@ router.post('/', requireAuth, async (req, res) => {
   res.status(201).json({ ...record, previousBest });
 });
 
-// GET /pr-records/leaderboard?exerciseId=..&gymId=..(optional)&limit=20
-// Omit gymId for the cross-gym global leaderboard on that exercise.
-router.get('/leaderboard', async (req, res) => {
-  const { exerciseId, gymId, limit } = req.query;
 
-  if (!exerciseId) {
-    return res.status(400).json({ error: 'exerciseId is required' });
+// Group in Postgres before limiting. Rank labels preserve the Android DTO
+// without disclosing another athlete's identity, gym or proof location.
+router.get('/leaderboard', requireAuth, async (req, res) => {
+  const { exerciseId, gymId, limit = '50' } = req.query;
+  const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
+  if (!validId(exerciseId) || (gymId !== undefined && !validId(gymId)) ||
+      typeof limit !== 'string' || !/^(?:[1-9]|[1-4][0-9]|50)$/.test(limit)) {
+    return res.status(400).json({ error: 'Provide a valid exercise, optional gym and limit from 1 to 50' });
+  }
+  if (gymId && !(await getOwnedGym(req.user.id, gymId)) &&
+      !(await getActiveMembership(req.user.id, gymId))) {
+    return res.status(403).json({ error: 'Active membership or gym ownership required' });
   }
 
-  // Only each member's personal best counts on the board — otherwise
-  // one person spamming attempts would crowd out everyone else.
-  const allRecords = await prisma.prRecord.findMany({
+  const best = await prisma.prRecord.groupBy({
+    by: ['memberId'],
     where: { exerciseId, ...(gymId ? { gymId } : {}) },
-    include: {
-      member: { select: { id: true, name: true, profilePhotoUrl: true } },
-      gym: { select: { id: true, name: true } },
-    },
-    orderBy: { value: 'desc' },
+    _max: { value: true },
+    orderBy: [{ _max: { value: 'desc' } }, { memberId: 'asc' }],
+    take: Number(limit),
   });
-
-  // Keep each member's highest result (doesn't rely on the database's ordering).
-  const bestPerMember = new Map();
-  for (const rec of allRecords) {
-    const current = bestPerMember.get(rec.memberId);
-    if (!current || rec.value > current.value) bestPerMember.set(rec.memberId, rec);
-  }
-
-  const leaderboard = Array.from(bestPerMember.values())
-    .sort((a, b) => b.value - a.value)
-    .slice(0, limit ? parseInt(limit, 10) : 50);
-
-  res.json(leaderboard);
+  res.json(best.map((row, index) => {
+    const label = 'Athlete ' + (index + 1);
+    const id = 'rank-' + (index + 1);
+    const memberId = row.memberId === req.user.id ? req.user.id : id;
+    return { id, memberId, value: row._max.value, videoUrl: '', member: { id: memberId, name: label }, gym: null };
+  }));
 });
 
-// GET /pr-records/member/:memberId — a member's full PR history
 router.get('/member/:memberId', requireAuth, async (req, res) => {
+  if (req.params.memberId !== req.user.id) {
+    return res.status(403).json({ error: 'Record history is private' });
+  }
   const records = await prisma.prRecord.findMany({
-    where: { memberId: req.params.memberId },
-    include: { exercise: true, gym: { select: { id: true, name: true } } },
+    where: { memberId: req.user.id },
+    select: {
+      id: true, exerciseId: true, gymId: true, value: true, recordedAt: true,
+      exercise: true, gym: { select: { id: true, name: true } },
+    },
     orderBy: { recordedAt: 'desc' },
   });
   res.json(records);

@@ -124,7 +124,15 @@ function createFake() {
           .map((r) => r.value);
         return { _max: { value: vals.length ? Math.max(...vals) : null } };
       },
-      groupBy: async ({ by, where }) => {
+      groupBy: async ({ by, where, _max, take }) => {
+        if (_max) {
+          const best = new Map();
+          for (const r of rows().filter(x => matches(x, where))) {
+            best.set(r.memberId, Math.max(best.get(r.memberId) || 0, r.value));
+          }
+          return [...best].sort((a, b) => b[1] - a[1]).slice(0, take)
+            .map(([memberId, value]) => ({ memberId, _max: { value } }));
+        }
         const groups = new Map();
         for (const r of rows().filter((x) => matches(x, where)))
           groups.set(r[by[0]], (groups.get(r[by[0]]) || 0) + 1);
@@ -138,6 +146,7 @@ function createFake() {
   }
 
   const names = [
+    "authSession",
     "user",
     "gym",
     "membership",

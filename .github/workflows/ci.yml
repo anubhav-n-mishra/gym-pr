@@ -62,7 +62,7 @@ jobs:
       - name: Existing regression tests
         run: npm test
       - name: Real PostgreSQL and HTTP smoke checks
-        run: node --test test/postgres-smoke.test.js
+        run: node --test test/postgres-smoke.test.js test/privacy.postgres.test.js
       - name: Dependency security gate
         run: npm audit --omit=dev --audit-level=high
 
@@ -85,7 +85,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Install project Android SDK
-        run: sdkmanager --install "platforms;android-37"
+        run: sdkmanager --install "platforms;android-36"
       - name: Unit tests, lint and debug APK
         working-directory: android
         run: |
@@ -151,8 +151,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
       - name: Set up Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-      - run: sdkmanager --install "platforms;android-37"
+      - run: sdkmanager --install "platforms;android-36"
+      - name: Require release API origin
+        env:
+          GYMPR_API_URL: ${{ vars.GYMPR_API_URL }}
+        run: test -n "$GYMPR_API_URL"
       - name: Bundle without production signing credentials
+        env:
+          GYMPR_API_URL: ${{ vars.GYMPR_API_URL }}
         working-directory: android
         run: |
           chmod +x gradlew

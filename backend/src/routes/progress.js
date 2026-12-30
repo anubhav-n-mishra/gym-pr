@@ -24,7 +24,7 @@ router.get('/me', requireAuth, async (req, res) => {
   const exerciseIds = [...new Set(prRecords.map((r) => r.exerciseId))];
   const allRecords = exerciseIds.length
     ? await prisma.prRecord.findMany({
-        where: { exerciseId: { in: exerciseIds }, gymId: { not: null } }, // gym ranks only use gym records
+        where: { exerciseId: { in: exerciseIds } }, // canonical schema requires a gym
         select: { memberId: true, gymId: true, exerciseId: true, value: true },
       })
     : [];

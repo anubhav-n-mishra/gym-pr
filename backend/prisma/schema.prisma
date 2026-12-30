@@ -29,6 +29,7 @@ model User {
   profilePhotoUrl String?
   createdAt       DateTime @default(now())
 
+  sessions AuthSession[]
   ownedGyms   Gym[]        @relation("GymOwner")
   memberships Membership[]
   prRecords   PrRecord[]
@@ -47,6 +48,7 @@ model Gym {
   avgRating Float    @default(0)
   createdAt DateTime @default(now())
 
+  bookingCapacity Int @default(0)
   owner   User   @relation("GymOwner", fields: [ownerId], references: [id])
   ownerId String
 
@@ -116,6 +118,9 @@ model Booking {
   sessionType String
   dateTime    DateTime
   status      String   @default("confirmed")
+
+  @@index([gymId, dateTime, status])
+  @@index([memberId, dateTime])
 }
 
 model Payment {
@@ -161,4 +166,14 @@ model JoinRequest {
   decidedAt DateTime?
 
   @@index([gymId, status])
+}
+
+model AuthSession {
+  id String @id @default(uuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshHash String @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  @@index([userId, expiresAt])
 }

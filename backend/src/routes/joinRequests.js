@@ -55,7 +55,7 @@ router.get('/gym/:gymId', requireAuth, requireRole('OWNER'), async (req, res) =>
   const requests = await prisma.joinRequest.findMany({
     where: { gymId: gym.id, status: 'PENDING' },
     include: {
-      member: { select: { id: true, name: true, email: true, profilePhotoUrl: true } },
+      member: { select: { id: true, name: true } },
       plan: true,
     },
     orderBy: { createdAt: 'asc' },
